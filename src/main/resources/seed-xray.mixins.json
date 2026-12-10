@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.seedxray.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BlockModelRendererMixin",
+    "BlockRenderLayersMixin",
+    "KeyBindingAccessor",
+    "SodiumBlockRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

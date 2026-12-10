@@ -1,0 +1,110 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.14.10'
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+repositories {
+    maven { url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+}
+
+processResources {
+    inputs.property "version", project.version
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    withSourcesJar()
+}
+
+tasks.withType(Test).configureEach {
+    // This project uses a deterministic JavaExec self-test, not JUnit test classes.
+    failOnNoDiscoveredTests = false
+}
+
+tasks.register("verifySeedXrayQa") {
+    group = "verification"
+    description = "Runs SeedRay static QA checks."
+    doLast {
+        def javaFiles = fileTree("src/main/java/com/seedxray") { include "**/*.java" }.files
+        def failures = []
+        javaFiles.each { source ->
+            def sourceText = source.getText("UTF-8")
+            ["ClientPlayNetworking", "ServerPlayNetworking", "CustomPayload", "PacketByteBuf"].each { token ->
+                if (sourceText.contains(token)) failures << "${source}: forbidden networking token '${token}'"
+            }
+        }
+        if (!failures.isEmpty()) {
+            throw new GradleException("SeedRay QA failed:\n" + failures.join("\n"))
+        }
+    }
+}
+
+tasks.register("verifyFabricMetadata") {
+    group = "verification"
+    description = "Checks declared Fabric entrypoints and mixin classes exist."
+    doLast {
+        def metadataFile = file("src/main/resources/fabric.mod.json")
+        if (!metadataFile.exists()) throw new GradleException("Missing src/main/resources/fabric.mod.json")
+        def metadata = new groovy.json.JsonSlurper().parse(metadataFile)
+
+        metadata.entrypoints?.each { entrypointType, entrypoints ->
+            entrypoints.each { className ->
+                def classFile = file("src/main/java/" + className.replace('.', '/') + ".java")
+                if (!classFile.exists()) {
+                    throw new GradleException("Missing Fabric entrypoint class: ${className}")
+                }
+            }
+        }
+
+        (metadata.mixins ?: []).each { mixinConfigName ->
+            def mixinFile = file("src/main/resources/" + mixinConfigName)
+            if (!mixinFile.exists()) throw new GradleException("Missing mixin config: ${mixinConfigName}")
+            def mixinConfig = new groovy.json.JsonSlurper().parse(mixinFile)
+            def mixinPackage = mixinConfig.package ?: ""
+            (mixinConfig.client ?: []).each { mixinClass ->
+                def classFile = file("src/main/java/" + (mixinPackage ? mixinPackage + "/" : "") + mixinClass + ".java")
+                if (!classFile.exists()) {
+                    throw new GradleException("Missing mixin class: ${mixinPackage}.${mixinClass}")
+                }
+            }
+        }
+    }
+}
+
+tasks.register("verifySeedPredictionSelfTest", JavaExec) {
+    group = "verification"
+    description = "Runs the SeedRay headless seed prediction self-test."
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "com.seedxray.client.prediction.SeedPredictionSelfTest"
+}
+
+tasks.named("check") {
+    dependsOn tasks.named("verifySeedXrayQa")
+    dependsOn tasks.named("verifyFabricMetadata")
+}
